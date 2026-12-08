@@ -1,50 +1,82 @@
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
-@@ -240,21 +_,42 @@
-         this.preventStatusUpdates = prev;
+@@ -156,7 +_,7 @@
+             return null;
+         }
+ 
+-        final Entity[] rawData = this.entities.getRawData();
++        final Entity[] rawData = this.getEntitiesInSectionOrder(); // Scrap - Fix entity subsection tick order
+         final List<Entity> collectedEntities = new ArrayList<>(len);
+         for (int i = 0; i < len; ++i) {
+             final Entity entity = rawData[i];
+@@ -175,7 +_,7 @@
+     // returns true if this chunk has transient entities remaining
+     public boolean unload() {
+         final int len = this.entities.size();
+-        final Entity[] collectedEntities = Arrays.copyOf(this.entities.getRawData(), len);
++        final Entity[] collectedEntities = this.getEntitiesInSectionOrder(); // Scrap - Fix entity subsection tick order
+ 
+         for (int i = 0; i < len; ++i) {
+             final Entity entity = collectedEntities[i];
+@@ -204,7 +_,7 @@
+             return new ArrayList<>();
+         }
+ 
+-        final Entity[] rawData = this.entities.getRawData();
++        final Entity[] rawData = this.getEntitiesInSectionOrder(); // Scrap - Fix entity subsection tick order
+         final List<Entity> collectedEntities = new ArrayList<>(len);
+         for (int i = 0; i < len; ++i) {
+             collectedEntities.add(rawData[i]);
+@@ -217,8 +_,39 @@
+         return this.entities.size() == 0;
      }
  
 +    // Scrap start - Fix entity subsection tick order
-     public void updateStatus(final FullChunkStatus status, final EntityLookup lookup) {
-+        final FullChunkStatus oldStatus = this.status;
-         this.status = status;
- 
--        final Entity[] entities = this.entities.getRawData();
--
--        for (int i = 0, size = this.entities.size(); i < size; ++i) {
-+        if (status == FullChunkStatus.ENTITY_TICKING && oldStatus != FullChunkStatus.ENTITY_TICKING) {
-+            // Vanilla starts ticking entities in section-key order, with non-negative Y before negative Y.
-+            final BasicEntityList<Entity>[] sections = this.allEntities.entitiesBySection;
-+            final int nonNegativeStart = Mth.clamp(-this.minSection, 0, sections.length);
-+            this.updateSectionStatuses(status, lookup, sections, nonNegativeStart, sections.length);
-+            this.updateSectionStatuses(status, lookup, sections, 0, nonNegativeStart);
-+        } else {
-+            this.updateEntityStatuses(status, lookup, this.entities.getRawData(), this.entities.size());
-+        }
++    // Vanilla walks the entities of a chunk section by section in section key order: y 0 upwards, then the negative
++    // sections, each section in the order its entities entered it. PersistentEntitySectionManager saves a chunk in this
++    // order (storeChunkSections) and starts or stops tracking and ticking its entities in it (updateChunkStatus).
++    // The chunk-wide EntityList loses this order once an entity is removed, so it must not be used for these.
++    private Entity[] getEntitiesInSectionOrder() {
++        final Entity[] ret = new Entity[this.entities.size()];
++        final BasicEntityList<Entity>[] sections = this.allEntities.entitiesBySection;
++        final int nonNegativeStart = Mth.clamp(-this.minSection, 0, sections.length);
++
++        // every entity in this.entities is in exactly one section of this.allEntities
++        final int count = copySections(sections, nonNegativeStart, sections.length, ret, 0);
++        copySections(sections, 0, nonNegativeStart, ret, count);
++
++        return ret;
 +    }
 +
-+    private void updateSectionStatuses(final FullChunkStatus status, final EntityLookup lookup,
-+                                       final BasicEntityList<Entity>[] sections, final int from, final int to) {
++    private static int copySections(final BasicEntityList<Entity>[] sections, final int from, final int to,
++                                    final Entity[] dst, int count) {
 +        for (int index = from; index < to; ++index) {
 +            final BasicEntityList<Entity> section = sections[index];
 +            if (section != null) {
-+                this.updateEntityStatuses(status, lookup, section.storage, section.size());
++                final int size = section.size();
++                System.arraycopy(section.storage, 0, dst, count, size);
++                count += size;
 +            }
 +        }
++        return count;
 +    }
-+
-+    private void updateEntityStatuses(final FullChunkStatus status, final EntityLookup lookup, final Entity[] entities, final int size) {
-+        for (int i = 0; i < size; ++i) {
-             final Entity entity = entities[i];
--
-             final Visibility oldVisibility = EntityLookup.getEntityStatus(entity);
-             ((ChunkSystemEntity)entity).moonrise$setChunkStatus(status);
-             final Visibility newVisibility = EntityLookup.getEntityStatus(entity);
--
-             lookup.entityStatusChange(entity, this, oldVisibility, newVisibility, false, false, false);
-         }
-     }
 +    // Scrap end - Fix entity subsection tick order
++
+     public void mergeInto(final ChunkEntitySlices slices) {
+-        final Entity[] entities = this.entities.getRawData();
++        final Entity[] entities = this.getEntitiesInSectionOrder(); // Scrap - Fix entity subsection tick order
+         for (int i = 0, size = Math.min(entities.length, this.entities.size()); i < size; ++i) {
+             final Entity entity = entities[i];
+             slices.addEntity(entity, ((ChunkSystemEntity)entity).moonrise$getSectionY());
+@@ -243,9 +_,9 @@
+     public void updateStatus(final FullChunkStatus status, final EntityLookup lookup) {
+         this.status = status;
  
-     public boolean addEntity(final Entity entity, final int chunkSection) {
-         if (!this.entities.add(entity)) {
+-        final Entity[] entities = this.entities.getRawData();
++        final Entity[] entities = this.getEntitiesInSectionOrder(); // Scrap - Fix entity subsection tick order
+ 
+-        for (int i = 0, size = this.entities.size(); i < size; ++i) {
++        for (int i = 0, size = entities.length; i < size; ++i) { // Scrap - Fix entity subsection tick order
+             final Entity entity = entities[i];
+ 
+             final Visibility oldVisibility = EntityLookup.getEntityStatus(entity);
